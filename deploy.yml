@@ -1,0 +1,67 @@
+# Builds the Astro site in `web/` and deploys it to GitHub Pages on every push to main.
+# The Worker is deployed separately via `wrangler deploy`, this workflow only handles the static site.
+
+name: Deploy site to Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Pages deploys need these permissions on the GITHUB_TOKEN
+permissions:
+  contents: read
+
+# Only one deploy at a time. If you push twice quickly, the second push waits.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      # v5 of these actions run on Node 24, which is the path forward as of
+      # mid-2026. Bumping early avoids the deprecation warnings GitHub started
+      # emitting and keeps the workflow forward-compatible.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320  # v5
+        with:
+          version: 9
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444  # v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # PUBLIC_WORKER_URL is what the frontend uses to call the Cloudflare Worker.
+      # Set this in repo Settings -> Secrets and variables -> Actions -> Variables.
+      # In its absence the build still works, but the deployed site won't reach the Worker.
+      - run: pnpm build
+        env:
+          PUBLIC_WORKER_URL: ${{ vars.PUBLIC_WORKER_URL }}
+
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b  # v4
+        with:
+          path: web/dist
+
+  deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5
